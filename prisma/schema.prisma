@@ -1,0 +1,131 @@
+// Fieldwork — Prisma schema
+// Provider-agnostic by design: SQLite locally, Turso (libSQL) when hosted.
+// The runtime connection + driver adapter is wired in app code (lib/prisma.ts);
+// CLI commands (migrate, studio) read the datasource from prisma.config.ts.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../app/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ---------------------------------------------------------------------------
+// Users & auth
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  // Display name, optional.
+  name         String?
+  // bcrypt hash. Never the plaintext password.
+  passwordHash String
+  // First account created becomes admin. Open self-registration otherwise.
+  isAdmin      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // One master resume per user (1:1). Created after first upload/parse.
+  masterResume MasterResume?
+
+  // BYO API keys (encrypted at rest), one row per provider.
+  apiKeys      ApiKey[]
+
+  // Tracked roles and everything generated from them.
+  jobs         Job[]
+  documents    GeneratedDocument[]
+}
+
+// Provider enum kept as a string for SQLite portability + easy extension
+// (add "ollama" later without a migration headache).
+model ApiKey {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // "anthropic" | "openai" | "gemini"
+  provider      String
+  // AES-256-GCM ciphertext of the user's key. Never stored or logged in plaintext.
+  encryptedKey  String
+  // GCM needs a per-record iv + auth tag; stored alongside ciphertext.
+  iv            String
+  authTag       String
+  // Optional: which model the user prefers for this provider.
+  preferredModel String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, provider])
+}
+
+// ---------------------------------------------------------------------------
+// Master resume (one per user)
+// ---------------------------------------------------------------------------
+
+model MasterResume {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Raw extracted text from the uploaded DOCX (via mammoth) or pasted input.
+  rawText     String
+  // Structured JSON produced by parsing rawText with the user's chosen model.
+  // Stored as a JSON string for SQLite portability.
+  structured  String?
+  // Original filename, if uploaded.
+  sourceName  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Jobs (aggregated roles) + applications tracking
+// ---------------------------------------------------------------------------
+
+model Job {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employer     String
+  roleTitle    String
+  location     String?
+  // Source URL if aggregated from a posting.
+  sourceUrl    String?
+  // Full job description text (pasted or scraped).
+  description  String?
+  // Application status. String for portability + easy UI mapping.
+  // "saved" | "applied" | "no_response" | "rejected" | "interview" | "pending" | "hired"
+  status       String   @default("saved")
+  // Free-text note (e.g. "2nd interview Tue 6/9 at 12pm").
+  statusNote   String?
+  appliedAt    DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  documents    GeneratedDocument[]
+
+  @@index([userId, status])
+}
+
+// ---------------------------------------------------------------------------
+// Generated documents (tailored resumes + cover letters)
+// ---------------------------------------------------------------------------
+
+model GeneratedDocument {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId     String?
+  job       Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  // "resume" | "cover_letter"
+  kind      String
+  content   String
+  // Provider/model used, for reference.
+  model     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, kind])
+}

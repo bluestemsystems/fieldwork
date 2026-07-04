@@ -30,8 +30,17 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files — NEVER commit real secrets
 .env*
+!.env.example
+
+# Fieldwork: database + generated Prisma client — NEVER commit
+/prisma/*.db
+/prisma/*.db-journal
+*.db
+*.db-journal
+/app/generated
+/generated
 
 # vercel
 .vercel
